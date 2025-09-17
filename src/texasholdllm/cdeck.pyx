@@ -1,6 +1,9 @@
 # cython: language_level=3
 # cython: boundscheck=False, wraparound=False, cdivision=True, nonecheck=False
 
+import numpy as np
+cimport numpy as cnp
+
 cdef inline unsigned int _xorshift32(unsigned int *state):
     cdef unsigned int x = state[0]
     if x == 0:
@@ -130,6 +133,120 @@ cdef class CDeck:
                 for p in range(num_players):
                     out[p][i] = int(self.deck[cur])
                     cur += 1
+            return out
+
+
+cdef class CBatchDeck:
+    cdef cnp.uint8_t[:, :] deck
+    cdef cnp.int32_t[:] pos
+    cdef cnp.uint32_t[:] state
+    cdef int n
+    cdef object _deck_arr
+    cdef object _pos_arr
+    cdef object _state_arr
+
+    def __cinit__(self, int n_decks, seed: object = None, bint shuffle = True):
+        if n_decks <= 0:
+            raise ValueError("n_decks must be positive")
+        self.n = n_decks
+        self._deck_arr = np.empty((n_decks, 52), dtype=np.uint8)
+        self.deck = <cnp.uint8_t[:, :]> self._deck_arr
+        self._pos_arr = np.zeros((n_decks,), dtype=np.int32)
+        self.pos = <cnp.int32_t[:]> self._pos_arr
+        self._state_arr = np.empty((n_decks,), dtype=np.uint32)
+        self.state = <cnp.uint32_t[:]> self._state_arr
+        cdef int i, j
+        for i in range(n_decks):
+            for j in range(52):
+                self.deck[i, j] = <cnp.uint8_t>j
+            if seed is None:
+                self.state[i] = <unsigned int>(<size_t>&self) ^ (0x9E3779B9u * (i + 1))
+            else:
+                self.state[i] = <unsigned int>int(seed) ^ (0x9E3779B9u * (i + 1))
+            self.pos[i] = 0
+        if shuffle:
+            self.shuffle()
+
+    def shuffle(self, seed: object = None):
+        cdef int i, j, k
+        if seed is not None:
+            for i in range(self.n):
+                self.state[i] = <unsigned int>int(seed) ^ (0x9E3779B9u * (i + 1))
+        for i in range(self.n):
+            for j in range(51, 0, -1):
+                k = _rand_range(&self.state[i], j + 1)
+                self.deck[i, j], self.deck[i, k] = self.deck[i, k], self.deck[i, j]
+            self.pos[i] = 0
+
+    def reset(self):
+        cdef int i, j
+        for i in range(self.n):
+            for j in range(52):
+                self.deck[i, j] = <cnp.uint8_t>j
+            self.pos[i] = 0
+
+    def remaining(self):
+        # Return numpy array of remaining per deck
+        return 52 - np.asarray(self._pos_arr)
+
+    def draw_indices(self, int k):
+        if k < 0:
+            raise ValueError("k must be non-negative")
+        cdef int i, j, start
+        for i in range(self.n):
+            if self.pos[i] + k > 52:
+                raise ValueError("Cannot draw more cards than remain in at least one deck")
+        out = np.empty((self.n, k), dtype=np.int64)
+        cdef cnp.int64_t[:, :] outmv = out
+        for i in range(self.n):
+            start = self.pos[i]
+            for j in range(k):
+                outmv[i, j] = <int>self.deck[i, start + j]
+            self.pos[i] = start + k
+        return out
+
+    def draw(self, int k = 1, bint as_str = False):
+        cdef int i, j, idx, ri, si
+        if not as_str:
+            return self.draw_indices(k)
+        out = np.empty((self.n, k), dtype='<U2')
+        for i in range(self.n):
+            for j in range(k):
+                idx = <int>self.deck[i, self.pos[i] + j]
+                ri = idx % 13
+                si = idx // 13
+                out[i, j] = chr(_rank_char(ri)) + chr(_suit_char(si))
+            self.pos[i] += k
+        return out
+
+    def deal(self, int num_players, int cards_each, bint as_str = False):
+        if num_players <= 0 or cards_each <= 0:
+            raise ValueError("num_players and cards_each must be positive")
+        cdef int total = num_players * cards_each
+        cdef int i, p, c, idx, ri, si
+        for i in range(self.n):
+            if self.pos[i] + total > 52:
+                raise ValueError("Cannot draw more cards than remain in at least one deck")
+        if not as_str:
+            out = np.empty((self.n, num_players, cards_each), dtype=np.int64)
+            cdef cnp.int64_t[:, :, :] mv = out
+            for i in range(self.n):
+                c = 0
+                for c in range(cards_each):
+                    for p in range(num_players):
+                        mv[i, p, c] = <int>self.deck[i, self.pos[i]]
+                        self.pos[i] += 1
+            return out
+        else:
+            out = np.empty((self.n, num_players, cards_each), dtype='<U2')
+            for i in range(self.n):
+                for c in range(cards_each):
+                    for p in range(num_players):
+                        idx = <int>self.deck[i, self.pos[i]]
+                        ri = idx % 13
+                        si = idx // 13
+                        out[i, p, c] = chr(_rank_char(ri)) + chr(_suit_char(si))
+                        self.pos[i] += 1
             return out
         else:
             out = [None] * num_players

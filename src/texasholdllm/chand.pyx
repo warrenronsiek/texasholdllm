@@ -1,6 +1,9 @@
 # cython: language_level=3
 # cython: boundscheck=False, wraparound=False, cdivision=True, nonecheck=False, infer_types=True
 
+import numpy as np
+cimport numpy as cnp
+
 cdef inline int rank_from_index(int idx):
     # 0..12 => rank 2..14
     return (idx % 13) + 2
@@ -307,3 +310,237 @@ def evaluate_holdem_fast(hole_cards, board):
     winners = [i for i, h in enumerate(hands) if h == best]
     return hands, winners
 
+
+def evaluate_rank_keys_batch(cards_batch):
+    """Vectorized evaluator.
+
+    Accepts either a 2D NumPy array of dtype int (shape NxK, K in [5,7]) or
+    a list of sequences; returns a list of rank-key tuples.
+    """
+    try:
+        arr = np.asarray(cards_batch, dtype=np.int64)
+    except Exception:
+        # Fall back to per-sequence evaluation (supports strings)
+        return [evaluate_rank_key(seq) for seq in cards_batch]
+
+    if arr.ndim != 2:
+        raise ValueError("cards_batch must be a 2D array-like")
+    N, K = arr.shape
+    if K < 5 or K > 7:
+        raise ValueError("Each hand must contain 5 to 7 cards")
+    cdef cnp.ndarray[cnp.int64_t, ndim=2] carr = arr
+
+    results = []
+    cdef int i, j, idx, r, s
+    cdef int counts[15]
+    cdef int suits[4]
+    cdef bint present[15]
+    cdef unsigned int mask, fmask
+    cdef bint fpres[15]
+    cdef int sf_high, st_high, flush_suit
+    cdef int t1, t2, p1, p2, q
+    cdef int top0, top1, top2, top3, top4
+    for i in range(N):
+        # reset
+        for j in range(15):
+            counts[j] = 0
+            present[j] = 0
+        suits[0] = suits[1] = suits[2] = suits[3] = 0
+
+        for j in range(K):
+            idx = <int>carr[i, j]
+            r = (idx % 13) + 2
+            s = idx // 13
+            counts[r] += 1
+            suits[s] += 1
+            present[r] = 1
+
+        mask = 0
+        for r in range(2, 15):
+            if present[r]:
+                mask |= (<unsigned int>1) << r
+        if present[14]:
+            mask |= (<unsigned int>1) << 1
+
+        flush_suit = -1
+        if suits[0] >= 5 or suits[1] >= 5 or suits[2] >= 5 or suits[3] >= 5:
+            # argmax
+            flush_suit = 0
+            if suits[1] > suits[flush_suit]:
+                flush_suit = 1
+            if suits[2] > suits[flush_suit]:
+                flush_suit = 2
+            if suits[3] > suits[flush_suit]:
+                flush_suit = 3
+
+            # Straight flush check
+            for r in range(15):
+                fpres[r] = 0
+            for j in range(K):
+                if (carr[i, j] // 13) == flush_suit:
+                    fpres[((<int>carr[i, j]) % 13) + 2] = 1
+            fmask = 0
+            for r in range(2, 15):
+                if fpres[r]:
+                    fmask |= (<unsigned int>1) << r
+            if fpres[14]:
+                fmask |= (<unsigned int>1) << 1
+            sf_high = find_straight_high_from_mask(fmask)
+            if sf_high != 0:
+                results.append((8, sf_high))
+                continue
+
+            # Flush top five
+            top0 = top1 = top2 = top3 = top4 = 0
+            cdef int tcnt = 0
+            for r in range(14, 1, -1):
+                if fpres[r]:
+                    if tcnt == 0:
+                        top0 = r
+                    elif tcnt == 1:
+                        top1 = r
+                    elif tcnt == 2:
+                        top2 = r
+                    elif tcnt == 3:
+                        top3 = r
+                    elif tcnt == 4:
+                        top4 = r
+                    tcnt += 1
+                    if tcnt == 5:
+                        break
+            results.append((5, top0, top1, top2, top3, top4))
+            continue
+
+        # Quads
+        q = 0
+        for r in range(14, 1, -1):
+            if counts[r] == 4:
+                q = r
+                break
+        if q != 0:
+            for r in range(14, 1, -1):
+                if r != q and present[r]:
+                    results.append((7, q, r))
+                    break
+            continue
+
+        # Full house
+        t1 = 0; t2 = 0
+        for r in range(14, 1, -1):
+            if counts[r] >= 3:
+                if t1 == 0:
+                    t1 = r
+                elif t2 == 0:
+                    t2 = r
+        if t1 != 0:
+            p1 = 0
+            for r in range(14, 1, -1):
+                if r != t1 and counts[r] >= 2:
+                    p1 = r
+                    break
+            if p1 == 0 and t2 != 0:
+                p1 = t2
+            if p1 != 0:
+                results.append((6, t1, p1))
+                continue
+
+        st_high = find_straight_high_from_mask(mask)
+        if st_high != 0:
+            results.append((4, st_high))
+            continue
+
+        if t1 != 0:
+            # Trips
+            top0 = top1 = 0
+            for r in range(14, 1, -1):
+                if r != t1 and present[r]:
+                    if top0 == 0:
+                        top0 = r
+                    elif top1 == 0:
+                        top1 = r
+                        break
+            results.append((3, t1, top0, top1))
+            continue
+
+        # Two pair
+        p1 = p2 = 0
+        for r in range(14, 1, -1):
+            if counts[r] >= 2:
+                if p1 == 0:
+                    p1 = r
+                elif p2 == 0:
+                    p2 = r
+                    break
+        if p2 != 0:
+            top0 = 0
+            for r in range(14, 1, -1):
+                if r != p1 and r != p2 and present[r]:
+                    top0 = r
+                    break
+            results.append((2, p1, p2, top0))
+            continue
+
+        # One pair
+        if p1 != 0:
+            top0 = top1 = top2 = 0
+            cdef int kc = 0
+            for r in range(14, 1, -1):
+                if r != p1 and present[r]:
+                    if kc == 0:
+                        top0 = r
+                    elif kc == 1:
+                        top1 = r
+                    elif kc == 2:
+                        top2 = r
+                        break
+                    kc += 1
+            results.append((1, p1, top0, top1, top2))
+            continue
+
+        # High card
+        top0 = top1 = top2 = top3 = top4 = 0
+        cdef int c = 0
+        for r in range(14, 1, -1):
+            if present[r]:
+                if c == 0:
+                    top0 = r
+                elif c == 1:
+                    top1 = r
+                elif c == 2:
+                    top2 = r
+                elif c == 3:
+                    top3 = r
+                elif c == 4:
+                    top4 = r
+                c += 1
+                if c == 5:
+                    break
+        results.append((0, top0, top1, top2, top3, top4))
+
+    return results
+
+
+def evaluate_holdem_winners_ndarray(holes, board):
+    """Winners for one Hold'em game with many players.
+
+    holes: array-like (N,2) of int indices 0..51
+    board: array-like (5,) of int indices 0..51
+    Returns: (rank_keys, winners_idx)
+    """
+    holes_arr = np.asarray(holes, dtype=np.int64)
+    board_arr = np.asarray(board, dtype=np.int64)
+    if holes_arr.ndim != 2 or holes_arr.shape[1] != 2:
+        raise ValueError("holes must be shape (N,2)")
+    if board_arr.ndim != 1 or board_arr.shape[0] != 5:
+        raise ValueError("board must be shape (5,)")
+
+    N = holes_arr.shape[0]
+    K = 7
+    # Build (N,7) view without copying by iterating rows
+    batch = np.empty((N, 7), dtype=np.int64)
+    batch[:, 0:2] = holes_arr
+    batch[:, 2:] = board_arr[None, :]
+    keys = evaluate_rank_keys_batch(batch)
+    best = max(keys)
+    winners = [i for i, k in enumerate(keys) if k == best]
+    return keys, winners

@@ -223,6 +223,8 @@ try:  # pragma: no cover - import-time optimization selection
     from .chand import evaluate_rank_key as _evaluate_rank_key  # type: ignore
     from .chand import CPokerHand as BestPokerHand  # type: ignore
     from .chand import evaluate_holdem_fast as _evaluate_holdem_fast  # type: ignore
+    from .chand import evaluate_rank_keys_batch as _evaluate_rank_keys_batch  # type: ignore
+    from .chand import evaluate_holdem_winners_ndarray as _evaluate_holdem_winners_ndarray  # type: ignore
 
     def evaluate_holdem(
         hole_cards: Sequence[Sequence[int | str]],
@@ -232,6 +234,35 @@ try:  # pragma: no cover - import-time optimization selection
         hands, winners = _evaluate_holdem_fast(hole_cards, board)
         return hands, winners  # type: ignore
 
+    def evaluate_rank_keys_batch(cards_batch: Sequence[Sequence[int | str]]):  # type: ignore
+        return _evaluate_rank_keys_batch(cards_batch)
+
+    def evaluate_holdem_winners_ndarray(holes, board):  # type: ignore
+        return _evaluate_holdem_winners_ndarray(holes, board)
+
 except Exception:  # pragma: no cover - fallback to Python
     _evaluate_rank_key = _evaluate_rank_key_py  # type: ignore
     BestPokerHand = None  # type: ignore
+    _evaluate_rank_keys_batch = None  # type: ignore
+
+    def evaluate_rank_keys_batch(cards_batch: Sequence[Sequence[int | str]]):
+        keys: List[Tuple[int, ...]] = []
+        for seq in cards_batch:
+            # normalize to ints (supports numpy integers via int(...))
+            ints = [int(c) if not isinstance(c, str) else str_to_card(c) for c in seq]
+            keys.append(_evaluate_rank_key(ints))
+        return keys
+
+    def evaluate_holdem_winners_ndarray(holes, board):
+        # Fallback: accept array-like or list-like; convert to Python lists
+        hb = []
+        for h in holes:
+            hb.append([int(c) if not isinstance(c, str) else str_to_card(c) for c in h])
+        b = [int(c) if not isinstance(c, str) else str_to_card(c) for c in board]
+        # Build combined and evaluate
+        keys = []
+        for h in hb:
+            keys.append(_evaluate_rank_key([*h, *b]))
+        best = max(keys)
+        winners = [i for i, k in enumerate(keys) if k == best]
+        return keys, winners
