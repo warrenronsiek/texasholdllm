@@ -33,6 +33,12 @@ def build_extensions():
             extra_compile_args=["-O3"],
             include_dirs=np_includes,
         ),
+        Extension(
+            name="texasholdllm.cgame",
+            sources=["src/texasholdllm/cgame.pyx"],
+            extra_compile_args=["-O3"],
+            include_dirs=np_includes,
+        ),
     ]
     return cythonize(exts, language_level="3")
 

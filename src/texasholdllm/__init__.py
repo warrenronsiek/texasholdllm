@@ -14,6 +14,34 @@ from .hand import (
     evaluate_rank_keys_batch,
     evaluate_holdem_winners_ndarray,
 )
+from .game import Game, GameAction, ActionType, Street
+try:
+    from .cgame import batch_append_actions, batch_serialize  # type: ignore
+except Exception:
+    # Python fallbacks
+    def batch_append_actions(games, actions, players=None):  # type: ignore
+        # Broadcast scalar action/player if provided
+        if isinstance(actions, str):
+            acts = [actions] * len(games)
+        else:
+            acts = actions
+        if players is None:
+            for g, a in zip(games, acts):
+                g.append_action(a)
+            return len(games)
+        if isinstance(players, int):
+            for g, a in zip(games, acts):
+                g.append_action(a, players)
+            return len(games)
+        for g, a, p in zip(games, acts, players):
+            g.append_action(a, p)
+        return len(games)
+
+    def batch_serialize(games, povs):  # type: ignore
+        if isinstance(povs, int):
+            pv = povs
+            return [g.serialize(pv) for g in games]
+        return [g.serialize(p) for g, p in zip(games, povs)]
 
 __all__ = [
     "PokerDeck",
@@ -28,4 +56,10 @@ __all__ = [
     "str_to_card",
     "evaluate_rank_keys_batch",
     "evaluate_holdem_winners_ndarray",
+    "Game",
+    "GameAction",
+    "ActionType",
+    "Street",
+    "batch_append_actions",
+    "batch_serialize",
 ]
