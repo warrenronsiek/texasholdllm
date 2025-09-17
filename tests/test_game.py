@@ -1,7 +1,8 @@
 import re
 import pytest
+import numpy as np
 
-from texasholdllm import Game
+from texasholdllm import Game, batch_append_actions
 
 
 def norm(s: str) -> str:
@@ -125,19 +126,20 @@ def test_append_action_basic_bet_call_flow(game2_100_seed3):
 
 @pytest.fixture()
 def game3_50_seed4():
-    return Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
-
-
-def test_append_action_raise_to_and_fold(game3_50_seed4):
-    g = game3_50_seed4
+    g = Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
     g.append_action("BET 5")  # P0
     g.append_action("RAISE_TO 12")  # P1 makes it 12 total
     g.append_action("FOLD")  # P2
     # P0 calls remaining 7
     g.append_action("CALL")
-    assert g.pot == 5 + 7 + 12
-    # Ensure to_act moved to next active player (P1)
-    assert g.to_act in (0, 1, 2)
+    return g
+
+
+def test_append_action_raise_to_and_fold_pot(game3_50_seed4):
+    assert game3_50_seed4.pot == 5 + 7 + 12
+
+def test_append_action_raise_to_and_fold_action(game3_50_seed4):
+    assert game3_50_seed4.to_act in (0, 1, 2)
 
 
 @pytest.fixture()
@@ -168,3 +170,42 @@ def test_serialize_shows_opponents_at_showdown_and_blinds(blinds_showdown_game):
     assert "BTN: P1" in s and "SB: P2" in s and "BB: P0" in s
     assert "BLINDS: SB=1 BB=2" in s
     assert "SHOWDOWN:" in s  # should show opponent cards
+
+
+def test_append_action_auto_next_hand_after_showdown():
+    g = Game(num_players=2, starting_stacks=[50, 50], seed=6, shuffle=False, auto_next_hand=True)
+    # Preflop: check-check
+    g.append_action("CHECK", player=0)
+    g.append_action("CHECK", player=1)
+    # Flop: check-check
+    g.append_action("CHECK", player=g.to_act)
+    g.append_action("CHECK", player=g.to_act)
+    # Turn: check-check
+    g.append_action("CHECK", player=g.to_act)
+    g.append_action("CHECK", player=g.to_act)
+    # River: final two checks should trigger showdown and then next hand automatically
+    g.append_action("CHECK", player=g.to_act)
+    g.append_action("CHECK", player=g.to_act)
+    # After auto-next, hand_no should be 2 and current street PREFLOP
+    assert g.hand_no == 2 and g.street.value == 0
+    # History should have one hand snapshot
+    assert len(g.hand_history) == 1
+
+
+def test_auto_next_hand_after_fold_to_one():
+    g = Game(num_players=3, starting_stacks=[30, 30, 30], seed=7, shuffle=False, auto_next_hand=True)
+    # P0 bets, P1 folds, P2 folds -> hand ends and should auto-next
+    g.append_action("BET 5", player=0)
+    g.append_action("FOLD", player=1)
+    g.append_action("FOLD", player=2)
+    assert g.hand_no == 2 and len(g.hand_history) == 1
+
+def test_batch_append_numpy_actions_and_players():
+    games = [Game(2, [10, 10], seed=i, shuffle=False) for i in range(3)]
+    actions = np.array(["BET 2", "CHECK", "CHECK"], dtype='<U6')
+    players = np.array([0, 0, 0], dtype=np.int64)
+    n = batch_append_actions(games, actions, players)
+    assert n == 3
+    assert games[0].pot == 2
+    assert games[1].pot == 0 and games[2].pot == 0
+

@@ -26,22 +26,29 @@ try:
 except Exception:
     # Python fallbacks
     def batch_append_actions(games, actions, players=None):  # type: ignore
-        # Broadcast scalar action/player if provided
+        # Broadcast scalar action/player if provided; validate lengths when arrays
+        n = len(games)
         if isinstance(actions, str):
-            acts = [actions] * len(games)
+            acts_iter = [actions] * n
         else:
-            acts = actions
+            # Accept numpy arrays or lists
+            acts_iter = list(actions)
+            if len(acts_iter) != n:
+                raise ValueError("actions length must match games length")
         if players is None:
-            for g, a in zip(games, acts):
+            for g, a in zip(games, acts_iter):
                 g.append_action(a)
-            return len(games)
-        if isinstance(players, int):
-            for g, a in zip(games, acts):
-                g.append_action(a, players)
-            return len(games)
-        for g, a, p in zip(games, acts, players):
-            g.append_action(a, p)
-        return len(games)
+            return n
+        if isinstance(players, (int,)):
+            for g, a in zip(games, acts_iter):
+                g.append_action(a, int(players))
+            return n
+        players_iter = list(players)
+        if len(players_iter) != n:
+            raise ValueError("players length must match games length")
+        for g, a, p in zip(games, acts_iter, players_iter):
+            g.append_action(a, int(p))
+        return n
 
     def batch_serialize(games, povs):  # type: ignore
         if isinstance(povs, int):

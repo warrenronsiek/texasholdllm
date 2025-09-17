@@ -75,6 +75,7 @@ class Game:
         small_blind: int = 0,
         big_blind: int = 0,
         post_blinds: bool = True,
+        auto_next_hand: bool = False,
     ) -> None:
         if num_players <= 1:
             raise ValueError("num_players must be >= 2")
@@ -90,6 +91,8 @@ class Game:
         self.big_blind = int(big_blind)
         self.hand_no = 0
         self.hand_history: List[HandSnapshot] = []
+        # Auto progression settings
+        self.auto_next_hand = bool(auto_next_hand)
         # Start first hand
         self._start_hand(post_blinds=post_blinds)
 
@@ -485,7 +488,10 @@ class Game:
 
         # Auto progress round-end and showdown
         if progressed:
+            # If the hand already ended due to a fold-all-but-one
             if self.ended:
+                if self.auto_next_hand:
+                    self.next_hand()
                 return
             need = getattr(self, "_actors_needed", None)
             if isinstance(need, set) and len(need) == 0:
@@ -493,6 +499,8 @@ class Game:
                 if self.street == Street.RIVER:
                     self.next_street()
                     self.resolve_showdown()
+                    if self.auto_next_hand:
+                        self.next_hand()
                 else:
                     self.next_street()
                     self.to_act = self._next_active(last_actor)

@@ -24,6 +24,46 @@
 - Run: `pytest -q` (optionally `pytest -q --maxfail=1`). Aim for meaningful unit tests around core logic; keep exploratory checks in notebooks.
 - Each test should be atomic. Only make multiple assertions per test if there is no alternative.
 - One clue you aren't writing atomic tests is if you have several assert statements in sequence. This means you can re-write everything up to the asserts as a fixture, and then have several atomic tests run a single assert against the fixture.
+- Each class should have its own test file with associated tests. Try to find an existing test file when adding more tests instead of creating new files. 
+
+E.g. For the purposes of writing atomic tests, do not do:
+```python
+@pytest.fixture()
+def game3_50_seed4():
+    return Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
+
+
+def test_append_action_raise_to_and_fold(game3_50_seed4):
+    g = game3_50_seed4
+    g.append_action("BET 5")  # P0
+    g.append_action("RAISE_TO 12")  # P1 makes it 12 total
+    g.append_action("FOLD")  # P2
+    # P0 calls remaining 7
+    g.append_action("CALL")
+    assert g.pot == 5 + 7 + 12
+    # Ensure to_act moved to next active player (P1)
+    assert g.to_act in (0, 1, 2)
+```
+Instead, do the following:
+```python
+@pytest.fixture()
+def game3_50_seed4():
+    g = Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
+    g.append_action("BET 5")  # P0
+    g.append_action("RAISE_TO 12")  # P1 makes it 12 total
+    g.append_action("FOLD")  # P2
+    # P0 calls remaining 7
+    g.append_action("CALL")
+    return g
+
+
+def test_append_action_raise_to_and_fold_pot(game3_50_seed4):
+    assert game3_50_seed4.pot == 5 + 7 + 12
+    
+def test_append_action_raise_to_and_fold_action(game3_50_seed4):
+    assert game3_50_seed4.to_act in (0, 1, 2)
+```
+
 
 ## Commit & Pull Request Guidelines
 - Commits: imperative, concise summaries (e.g., `Add dataset loader`), with a short body when needed. Existing history favors descriptive adds.

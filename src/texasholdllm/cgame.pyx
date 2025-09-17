@@ -26,6 +26,9 @@ def batch_append_actions(games, actions, players=None):
     else:
         acts = PySequence_Fast(actions, "actions must be a sequence or string")
         scalar_action = None
+        # sanity: length must match n
+        if PySequence_Size(acts) != n:
+            raise ValueError("actions length must match games length")
 
     # Normalize players to per-index or scalar
     if players is None:
@@ -38,6 +41,8 @@ def batch_append_actions(games, actions, players=None):
         else:
             pseq = PySequence_Fast(players, "players must be a sequence or int")
             scalar_player = None
+            if PySequence_Size(pseq) != n:
+                raise ValueError("players length must match games length")
 
     cdef Py_ssize_t i
     cdef object g, a
