@@ -488,20 +488,29 @@ class Game:
 
         # Auto progress round-end and showdown
         if progressed:
-            # If the hand already ended due to a fold-all-but-one
-            if self.ended:
+            self._post_action_progress(player)
+        return
+
+    # Fast-path helpers for batch operations
+    def fast_check(self, player: Optional[int] = None) -> None:
+        if player is None:
+            player = self.to_act
+        self.act_check(player)
+        self._post_action_progress(player)
+
+    def _post_action_progress(self, last_actor: int) -> None:
+        # If the hand already ended due to a fold-all-but-one
+        if self.ended:
+            if self.auto_next_hand:
+                self.next_hand()
+            return
+        need = getattr(self, "_actors_needed", None)
+        if isinstance(need, set) and len(need) == 0:
+            if self.street == Street.RIVER:
+                self.next_street()
+                self.resolve_showdown()
                 if self.auto_next_hand:
                     self.next_hand()
-                return
-            need = getattr(self, "_actors_needed", None)
-            if isinstance(need, set) and len(need) == 0:
-                last_actor = player
-                if self.street == Street.RIVER:
-                    self.next_street()
-                    self.resolve_showdown()
-                    if self.auto_next_hand:
-                        self.next_hand()
-                else:
-                    self.next_street()
-                    self.to_act = self._next_active(last_actor)
-        return
+            else:
+                self.next_street()
+                self.to_act = self._next_active(last_actor)

@@ -47,21 +47,44 @@ def batch_append_actions(games, actions, players=None):
     cdef Py_ssize_t i
     cdef object g, a
     cdef int p
+    cdef bint scalar_is_check = 0
+    cdef bint item_is_check
+    if scalar_action is not None:
+        try:
+            scalar_is_check = (<object>scalar_action) == "CHECK"
+        except Exception:
+            scalar_is_check = 0
+
     for i in range(n):
         g = <object>PySequence_Fast_GET_ITEM(gseq, i)
         if acts is not None:
             a = <object>PySequence_Fast_GET_ITEM(acts, i)
+            try:
+                item_is_check = a == "CHECK"
+            except Exception:
+                item_is_check = 0
         else:
             a = scalar_action
+            item_is_check = scalar_is_check
 
         if pseq is not None:
             p = <int>PyLong_AsLong(<object>PySequence_Fast_GET_ITEM(pseq, i))
-            g.append_action(a, p)
+            if item_is_check:
+                # call fast_check to avoid parsing overhead
+                g.fast_check(p)
+            else:
+                g.append_action(a, p)
         else:
             if scalar_player is not None:
-                g.append_action(a, scalar_player)
+                if item_is_check:
+                    g.fast_check(scalar_player)
+                else:
+                    g.append_action(a, scalar_player)
             else:
-                g.append_action(a)
+                if item_is_check:
+                    g.fast_check()
+                else:
+                    g.append_action(a)
     return n
 
 
