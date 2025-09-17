@@ -34,7 +34,7 @@ def test_game_serialization_preflop_and_flop_flow():
     # Flop cards and actions
     assert "FLOP:" in s and "FLOP-ACTIONS:" in s and "P0:CHECK" in s and "P1:BET20" in s and "P0:CALL20" in s
     # Pot and stacks reflect movements: preflop 10+10, flop 20+20 => pot awarded at showdown
-    assert "STACKS:" in s and "RESULT:" in s
+    assert "STACKS:" in s and "RESULT:" in s and "BTN:" in s and "SB:" in s and "BB:" in s
     # Serialization should not show TO_ACT after game end
     assert "TO_ACT:" not in s
 
@@ -47,4 +47,3 @@ def test_serialize_mid_hand_to_act_marker():
     mid = g.serialize(pov=0)
     assert "TO_ACT: P0" in mid or "TO_ACT: P1" in mid  # one will be next to act
     assert "RESULT:" not in mid
-

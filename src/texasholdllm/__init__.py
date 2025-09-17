@@ -16,7 +16,12 @@ from .hand import (
 )
 from .game import Game, GameAction, ActionType, Street
 try:
-    from .cgame import batch_append_actions, batch_serialize  # type: ignore
+    from .cgame import (
+        batch_append_actions,
+        batch_serialize,
+        batch_next_street,
+        batch_resolve_showdown,
+    )  # type: ignore
 except Exception:
     # Python fallbacks
     def batch_append_actions(games, actions, players=None):  # type: ignore
@@ -43,6 +48,20 @@ except Exception:
             return [g.serialize(pv) for g in games]
         return [g.serialize(p) for g, p in zip(games, povs)]
 
+    def batch_next_street(games):  # type: ignore
+        for g in games:
+            g.next_street()
+        return len(games)
+
+    def batch_resolve_showdown(games):  # type: ignore
+        winners = []
+        stacks = []
+        for g in games:
+            w, s = g.resolve_showdown()
+            winners.append(w)
+            stacks.append(list(s))
+        return winners, stacks
+
 __all__ = [
     "PokerDeck",
     "BestDeck",
@@ -62,4 +81,6 @@ __all__ = [
     "Street",
     "batch_append_actions",
     "batch_serialize",
+    "batch_next_street",
+    "batch_resolve_showdown",
 ]

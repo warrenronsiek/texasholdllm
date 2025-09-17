@@ -8,10 +8,13 @@
 ## Setup, Build & Run
 - Create env: `conda env create -f enviornment.yml -n texasholdllm`
 - Activate: `conda activate texasholdllm`
-- Launch notebooks: `jupyter lab` (or `jupyter notebook`) from repo root.
+- Build Cython: `python setup.py build_ext --inplace`
 - Note: `enviornment.yml` references `-r requirements.txt` via pip; add that file if you need extra Python deps.
 
+## Features
+- 
 ## Coding Style & Naming Conventions
+- Whenever possible, functions/methods/classes should have cython bindings and be vectorized/batch compatible
 - Python: PEP 8 with 4-space indentation; prefer type hints in new code.
 - Formatting: use `black` (line length 88) and `isort` for imports. Lint with `ruff` or `flake8` if added.
 - Naming: `snake_case` for modules/functions, `PascalCase` for classes, `UPPER_CASE` for constants. Notebooks: `snake_case.ipynb` (e.g., `attention_demo.ipynb`).
