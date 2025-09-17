@@ -3,6 +3,7 @@
 
 import numpy as np
 cimport numpy as cnp
+from libc.stdint cimport uint64_t
 
 cdef inline unsigned int _xorshift32(unsigned int *state):
     cdef unsigned int x = state[0]
@@ -44,8 +45,8 @@ cdef class CDeck:
             self.deck[i] = <unsigned char>i
         self.pos = 0
         if seed is None:
-            # Fallback seed using address/memory-based entropy
-            self.state = <unsigned int>(<size_t>&self)
+            # Fallback seed using object id entropy
+            self.state = <unsigned int>id(self)
         else:
             self.state = <unsigned int>int(seed)
         if shuffle:
@@ -105,14 +106,11 @@ cdef class CDeck:
         else:
             # Return list of strings like 'AS'
             out = [None] * n
-            cdef char r, s
             for i in range(n):
                 idx = <int>self.deck[start + i]
                 ri = idx % 13
                 si = idx // 13
-                r = _rank_char(ri)
-                s = _suit_char(si)
-                out[i] = chr(r) + chr(s)
+                out[i] = chr(_rank_char(ri)) + chr(_suit_char(si))
             return out
 
     def deal(self, int num_players, int cards_each, bint as_str = False):
@@ -134,6 +132,18 @@ cdef class CDeck:
                     out[p][i] = int(self.deck[cur])
                     cur += 1
             return out
+        else:
+            out = [None] * num_players
+            for p in range(num_players):
+                out[p] = [None] * cards_each
+            for i in range(cards_each):
+                for p in range(num_players):
+                    idx = <int>self.deck[cur]
+                    ri = idx % 13
+                    si = idx // 13
+                    out[p][i] = chr(_rank_char(ri)) + chr(_suit_char(si))
+                    cur += 1
+            return out
 
 
 cdef class CBatchDeck:
@@ -150,19 +160,20 @@ cdef class CBatchDeck:
             raise ValueError("n_decks must be positive")
         self.n = n_decks
         self._deck_arr = np.empty((n_decks, 52), dtype=np.uint8)
-        self.deck = <cnp.uint8_t[:, :]> self._deck_arr
+        self.deck = self._deck_arr
         self._pos_arr = np.zeros((n_decks,), dtype=np.int32)
-        self.pos = <cnp.int32_t[:]> self._pos_arr
+        self.pos = self._pos_arr
         self._state_arr = np.empty((n_decks,), dtype=np.uint32)
-        self.state = <cnp.uint32_t[:]> self._state_arr
+        self.state = self._state_arr
         cdef int i, j
+        cdef uint64_t sid = <uint64_t>id(self)
         for i in range(n_decks):
             for j in range(52):
                 self.deck[i, j] = <cnp.uint8_t>j
             if seed is None:
-                self.state[i] = <unsigned int>(<size_t>&self) ^ (0x9E3779B9u * (i + 1))
+                self.state[i] = (<unsigned int>sid) ^ (0x9E3779B9u * (i + 1))
             else:
-                self.state[i] = <unsigned int>int(seed) ^ (0x9E3779B9u * (i + 1))
+                self.state[i] = (<unsigned int>int(seed)) ^ (0x9E3779B9u * (i + 1))
             self.pos[i] = 0
         if shuffle:
             self.shuffle()
@@ -190,6 +201,7 @@ cdef class CBatchDeck:
         return 52 - np.asarray(self._pos_arr)
 
     def draw_indices(self, int k):
+        cdef cnp.int64_t[:, :] outmv
         if k < 0:
             raise ValueError("k must be non-negative")
         cdef int i, j, start
@@ -197,7 +209,7 @@ cdef class CBatchDeck:
             if self.pos[i] + k > 52:
                 raise ValueError("Cannot draw more cards than remain in at least one deck")
         out = np.empty((self.n, k), dtype=np.int64)
-        cdef cnp.int64_t[:, :] outmv = out
+        outmv = out
         for i in range(self.n):
             start = self.pos[i]
             for j in range(k):
@@ -220,6 +232,7 @@ cdef class CBatchDeck:
         return out
 
     def deal(self, int num_players, int cards_each, bint as_str = False):
+        cdef cnp.int64_t[:, :, :] mv
         if num_players <= 0 or cards_each <= 0:
             raise ValueError("num_players and cards_each must be positive")
         cdef int total = num_players * cards_each
@@ -229,7 +242,7 @@ cdef class CBatchDeck:
                 raise ValueError("Cannot draw more cards than remain in at least one deck")
         if not as_str:
             out = np.empty((self.n, num_players, cards_each), dtype=np.int64)
-            cdef cnp.int64_t[:, :, :] mv = out
+            mv = out
             for i in range(self.n):
                 c = 0
                 for c in range(cards_each):
@@ -247,19 +260,4 @@ cdef class CBatchDeck:
                         si = idx // 13
                         out[i, p, c] = chr(_rank_char(ri)) + chr(_suit_char(si))
                         self.pos[i] += 1
-            return out
-        else:
-            out = [None] * num_players
-            cdef char r, s
-            for p in range(num_players):
-                out[p] = [None] * cards_each
-            for i in range(cards_each):
-                for p in range(num_players):
-                    idx = <int>self.deck[cur]
-                    ri = idx % 13
-                    si = idx // 13
-                    r = _rank_char(ri)
-                    s = _suit_char(si)
-                    out[p][i] = chr(r) + chr(s)
-                    cur += 1
             return out

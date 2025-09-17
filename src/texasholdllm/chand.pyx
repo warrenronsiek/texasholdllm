@@ -3,6 +3,9 @@
 
 import numpy as np
 cimport numpy as cnp
+from cpython.unicode cimport PyUnicode_AsUTF8AndSize
+from cpython.long cimport PyLong_Check, PyLong_AsLong
+from cpython.sequence cimport PySequence_Size
 
 cdef inline int rank_from_index(int idx):
     # 0..12 => rank 2..14
@@ -67,23 +70,35 @@ cdef int str_to_card_c(object s) except *:
 
 def evaluate_rank_key(cards):
     """Return rank key tuple for 5..7 cards (ints or 'AS')."""
-    cdef int n = PySequence_Size(cards)
-    if n < 5 or n > 7:
-        raise ValueError("PokerHand requires 5 to 7 cards")
-
+    cdef int n
     cdef int i, idx, r, s
     cdef int counts[15]
     cdef int suits[4]
     cdef bint present[15]
+    cdef unsigned int mask, fmask
+    cdef bint fpres[15]
+    cdef int flush_suit
+    cdef int sf_high, st_high
+    cdef int ranks_arr[7]
+    cdef int suits_arr[7]
+    cdef int q, t1, t2
+    cdef int p, p1, p2
+    cdef int k1, k2
+    cdef int top[5]
+    cdef int top5[5]
+    cdef int tcnt
+    cdef int c
+    cdef int kc
+
+    n = PySequence_Size(cards)
+    if n < 5 or n > 7:
+        raise ValueError("PokerHand requires 5 to 7 cards")
+
     for i in range(15):
         counts[i] = 0
         present[i] = 0
     for i in range(4):
         suits[i] = 0
-
-    # Keep arrays for later
-    cdef int ranks_arr[7]
-    cdef int suits_arr[7]
 
     cdef object it = list(cards)
     for i in range(n):
@@ -101,7 +116,7 @@ def evaluate_rank_key(cards):
         present[r] = 1
 
     # Build overall rank mask; add wheel bit if Ace present
-    cdef unsigned int mask = 0
+    mask = 0
     for r in range(2, 15):
         if present[r]:
             mask |= bit_for_rank(r)
@@ -109,7 +124,7 @@ def evaluate_rank_key(cards):
         mask |= bit_for_rank(1)
 
     # Flush / Straight flush
-    cdef int flush_suit = -1
+    flush_suit = -1
     if suits[0] >= 5 or suits[1] >= 5 or suits[2] >= 5 or suits[3] >= 5:
         # choose suit with max count
         if suits[1] > suits[0]:
@@ -122,8 +137,7 @@ def evaluate_rank_key(cards):
             flush_suit = 3
 
         # Build flush mask for straight-flush detection
-        cdef unsigned int fmask = 0
-        cdef bint fpres[15]
+        fmask = 0
         for r in range(15):
             fpres[r] = 0
         for i in range(n):
@@ -135,13 +149,12 @@ def evaluate_rank_key(cards):
         if fpres[14]:
             fmask |= bit_for_rank(1)
 
-        cdef int sf_high = find_straight_high_from_mask(fmask)
+        sf_high = find_straight_high_from_mask(fmask)
         if sf_high != 0:
             return (8, sf_high)
 
         # Flush tiebreaker: top 5 unique ranks in flush suit
-        cdef int top[5]
-        cdef int tcnt = 0
+        tcnt = 0
         for r in range(14, 1, -1):
             if fpres[r]:
                 top[tcnt] = r
@@ -154,7 +167,7 @@ def evaluate_rank_key(cards):
         return (5, top[0], top[1], top[2], top[3], top[4])
 
     # Four of a kind
-    cdef int q = 0
+    q = 0
     for r in range(14, 1, -1):
         if counts[r] == 4:
             q = r
@@ -165,8 +178,8 @@ def evaluate_rank_key(cards):
                 return (7, q, r)
 
     # Full house
-    cdef int t1 = 0
-    cdef int t2 = 0
+    t1 = 0
+    t2 = 0
     for r in range(14, 1, -1):
         if counts[r] >= 3:
             if t1 == 0:
@@ -174,7 +187,7 @@ def evaluate_rank_key(cards):
             elif t2 == 0:
                 t2 = r
     if t1 != 0:
-        cdef int p = 0
+        p = 0
         for r in range(14, 1, -1):
             if r != t1 and counts[r] >= 2:
                 p = r
@@ -185,14 +198,14 @@ def evaluate_rank_key(cards):
             return (6, t1, p)
 
     # Straight
-    cdef int st_high = find_straight_high_from_mask(mask)
+    st_high = find_straight_high_from_mask(mask)
     if st_high != 0:
         return (4, st_high)
 
     # Three of a kind
     if t1 != 0:
-        cdef int k1 = 0
-        cdef int k2 = 0
+        k1 = 0
+        k2 = 0
         for r in range(14, 1, -1):
             if r != t1 and present[r]:
                 if k1 == 0:
@@ -203,8 +216,8 @@ def evaluate_rank_key(cards):
         return (3, t1, k1, k2)
 
     # Two pair
-    cdef int p1 = 0
-    cdef int p2 = 0
+    p1 = 0
+    p2 = 0
     for r in range(14, 1, -1):
         if counts[r] >= 2:
             if p1 == 0:
@@ -220,22 +233,20 @@ def evaluate_rank_key(cards):
 
     # One pair
     if p1 != 0:
-        cdef int k[3]
-        cdef int kc = 0
+        kc = 0
         for r in range(14, 1, -1):
             if r != p1 and present[r]:
-                k[kc] = r
+                top[kc] = r
                 kc += 1
                 if kc == 3:
                     break
         while kc < 3:
-            k[kc] = 0
+            top[kc] = 0
             kc += 1
-        return (1, p1, k[0], k[1], k[2])
+        return (1, p1, top[0], top[1], top[2])
 
     # High card
-    cdef int top5[5]
-    cdef int c = 0
+    c = 0
     for r in range(14, 1, -1):
         if present[r]:
             top5[c] = r
@@ -249,8 +260,8 @@ def evaluate_rank_key(cards):
 
 
 cdef class CPokerHand:
-    cdef tuple cards
-    cdef tuple rank_key
+    cdef public tuple cards
+    cdef public tuple rank_key
 
     def __cinit__(self, cards):
         self.cards = tuple(cards)
@@ -317,6 +328,20 @@ def evaluate_rank_keys_batch(cards_batch):
     Accepts either a 2D NumPy array of dtype int (shape NxK, K in [5,7]) or
     a list of sequences; returns a list of rank-key tuples.
     """
+    cdef cnp.ndarray[cnp.int64_t, ndim=2] carr
+    cdef int i, j, idx, r, s
+    cdef int counts[15]
+    cdef int suits[4]
+    cdef bint present[15]
+    cdef unsigned int mask, fmask
+    cdef bint fpres[15]
+    cdef int sf_high, st_high, flush_suit
+    cdef int t1, t2, p1, p2, q
+    cdef int top0, top1, top2, top3, top4
+    cdef int N, K
+    cdef int tcnt
+    cdef int c
+
     try:
         arr = np.asarray(cards_batch, dtype=np.int64)
     except Exception:
@@ -328,18 +353,9 @@ def evaluate_rank_keys_batch(cards_batch):
     N, K = arr.shape
     if K < 5 or K > 7:
         raise ValueError("Each hand must contain 5 to 7 cards")
-    cdef cnp.ndarray[cnp.int64_t, ndim=2] carr = arr
+    carr = arr
 
     results = []
-    cdef int i, j, idx, r, s
-    cdef int counts[15]
-    cdef int suits[4]
-    cdef bint present[15]
-    cdef unsigned int mask, fmask
-    cdef bint fpres[15]
-    cdef int sf_high, st_high, flush_suit
-    cdef int t1, t2, p1, p2, q
-    cdef int top0, top1, top2, top3, top4
     for i in range(N):
         # reset
         for j in range(15):
@@ -392,7 +408,7 @@ def evaluate_rank_keys_batch(cards_batch):
 
             # Flush top five
             top0 = top1 = top2 = top3 = top4 = 0
-            cdef int tcnt = 0
+            tcnt = 0
             for r in range(14, 1, -1):
                 if fpres[r]:
                     if tcnt == 0:
@@ -483,7 +499,7 @@ def evaluate_rank_keys_batch(cards_batch):
         # One pair
         if p1 != 0:
             top0 = top1 = top2 = 0
-            cdef int kc = 0
+            kc = 0
             for r in range(14, 1, -1):
                 if r != p1 and present[r]:
                     if kc == 0:
@@ -499,7 +515,7 @@ def evaluate_rank_keys_batch(cards_batch):
 
         # High card
         top0 = top1 = top2 = top3 = top4 = 0
-        cdef int c = 0
+        c = 0
         for r in range(14, 1, -1):
             if present[r]:
                 if c == 0:

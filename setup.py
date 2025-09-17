@@ -12,17 +12,26 @@ def build_extensions():
         raise SystemExit(
             "Cython is required to build the extension. Install with `pip install -r requirements.txt`."
         ) from e
+    try:
+        import numpy as np
+        np_includes = [np.get_include()]
+    except Exception as e:  # pragma: no cover - require numpy headers
+        raise SystemExit(
+            "NumPy is required to build Cython extensions. Install numpy first."
+        ) from e
 
     exts = [
         Extension(
             name="texasholdllm.cdeck",
             sources=["src/texasholdllm/cdeck.pyx"],
             extra_compile_args=["-O3"],
+            include_dirs=np_includes,
         ),
         Extension(
             name="texasholdllm.chand",
             sources=["src/texasholdllm/chand.pyx"],
             extra_compile_args=["-O3"],
+            include_dirs=np_includes,
         ),
     ]
     return cythonize(exts, language_level="3")
