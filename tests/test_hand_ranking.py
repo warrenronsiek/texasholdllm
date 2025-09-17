@@ -29,13 +29,22 @@ def test_straight_flush_wheel_lower_than_six_high():
 
 # --- Four of a Kind ---
 
-def test_quads_rank_and_kicker():
+@pytest.fixture()
+def quads_samples():
     quads_t = PokerHand.from_cards(H("TH", "TS", "TD", "TC", "2H", "3D", "4C"))
     quads_9 = PokerHand.from_cards(H("9H", "9S", "9D", "9C", "2H", "3D", "4C"))
-    assert quads_t > quads_9
-
     quads_9_A = PokerHand.from_cards(H("9H", "9S", "9D", "9C", "AH", "3D", "2C"))
     quads_9_K = PokerHand.from_cards(H("9H", "9S", "9D", "9C", "KH", "3D", "2C"))
+    return quads_t, quads_9, quads_9_A, quads_9_K
+
+
+def test_quads_t_beats_quads9(quads_samples):
+    quads_t, quads_9, _, _ = quads_samples
+    assert quads_t > quads_9
+
+
+def test_quads9_A_beats_quads9_K(quads_samples):
+    _, _, quads_9_A, quads_9_K = quads_samples
     assert quads_9_A > quads_9_K
 
 
@@ -127,4 +136,3 @@ def test_category_precedence():
     op = PokerHand.from_cards(H("AH", "AD", "KH", "QC", "2C"))
     hc = PokerHand.from_cards(H("AH", "KD", "9C", "5S", "3H"))
     assert sf > quads > fh > fl > st > trips > tp > op > hc
-
