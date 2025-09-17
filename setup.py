@@ -13,12 +13,19 @@ def build_extensions():
             "Cython is required to build the extension. Install with `pip install -r requirements.txt`."
         ) from e
 
-    ext = Extension(
-        name="texasholdllm.cdeck",
-        sources=["src/texasholdllm/cdeck.pyx"],
-        extra_compile_args=["-O3"],
-    )
-    return cythonize([ext], language_level="3")
+    exts = [
+        Extension(
+            name="texasholdllm.cdeck",
+            sources=["src/texasholdllm/cdeck.pyx"],
+            extra_compile_args=["-O3"],
+        ),
+        Extension(
+            name="texasholdllm.chand",
+            sources=["src/texasholdllm/chand.pyx"],
+            extra_compile_args=["-O3"],
+        ),
+    ]
+    return cythonize(exts, language_level="3")
 
 
 this_dir = Path(__file__).parent
@@ -31,4 +38,3 @@ setup(
     package_dir={"": "src"},
     ext_modules=build_extensions(),
 )
-

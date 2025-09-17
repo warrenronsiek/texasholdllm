@@ -2,7 +2,7 @@ import importlib
 
 import numpy as np
 
-from src.texasholdllm import BestDeck, PokerDeck, card_to_str
+from texasholdllm import BestDeck, PokerDeck, card_to_str
 
 
 def test_python_deck_basic_draw():
