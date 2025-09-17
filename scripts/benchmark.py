@@ -183,12 +183,68 @@ def bench_games_batch(n_games=5000, repeats=10):
     print(f"  speedup batch vs toy loop: {t_toy/t_batch:.1f}x")
 
 
+def bench_generation_compare(tmp_dir="bench_gen_out", total=1000, hands=30, workers=None):
+    from texasholdllm.sim import run_generation, run_generation_parallel
+    import shutil
+
+    cfg_dir = Path(tmp_dir)
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = cfg_dir / "cfg.ini"
+    out_dir_serial = cfg_dir / "serial"
+    out_dir_parallel = cfg_dir / "parallel"
+
+    # Write small config
+    import configparser
+
+    cfg = configparser.ConfigParser()
+    cfg["game"] = {
+        "total_games": str(total),
+        "players_per_game": "3",
+        "hands_per_game": str(hands),
+        "small_blind": "1",
+        "big_blind": "2",
+        "starting_stack": "50",
+        "auto_next_hand": "true",
+        "out_dir": str(out_dir_serial),
+        "seed": "42",
+        "batch_size": "1024",
+        "parallel_chunk": "256",
+    }
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        cfg.write(f)
+
+    def serial_run():
+        run_generation(str(cfg_path), verbose=False)
+
+    def parallel_run():
+        # Patch config to parallel out_dir for fair compare
+        cfg.set("game", "out_dir", str(out_dir_parallel))
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            cfg.write(f)
+        run_generation_parallel(str(cfg_path), workers=workers, verbose=False)
+
+    print("\n-- Generation (serial vs parallel) --")
+    t_ser = bench(serial_run, label=f"Gen serial  total={total}, hands={hands}")
+    try:
+        t_par = bench(parallel_run, label=f"Gen parallel total={total}, hands={hands}")
+        if t_par:
+            print(f"  speedup parallel vs serial: {t_ser/t_par:.1f}x")
+    except Exception as e:
+        print(f"  parallel benchmark skipped ({e.__class__.__name__})")
+    # Cleanup
+    try:
+        shutil.rmtree(cfg_dir)
+    except Exception:
+        pass
+
+
 def main():
     print("Cython available:", CYTHON)
     bench_eval_single(N=10000)
     bench_eval_batch(N=20000)
     bench_decks_batch(n_decks=2048, k=7)
     bench_games_batch(n_games=10000)
+    bench_generation_compare(total=500, hands=20)
 
 
 if __name__ == "__main__":

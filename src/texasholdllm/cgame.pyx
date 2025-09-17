@@ -48,12 +48,24 @@ def batch_append_actions(games, actions, players=None):
     cdef object g, a
     cdef int p
     cdef bint scalar_is_check = 0
+    cdef bint scalar_is_call = 0
+    cdef bint scalar_is_fold = 0
+    cdef bint scalar_is_bet1 = 0
+    cdef bint scalar_is_raise1 = 0
     cdef bint item_is_check
+    cdef bint item_is_call
+    cdef bint item_is_fold
+    cdef bint item_is_bet1
+    cdef bint item_is_raise1
     if scalar_action is not None:
         try:
             scalar_is_check = (<object>scalar_action) == "CHECK"
+            scalar_is_call = (<object>scalar_action) == "CALL"
+            scalar_is_fold = (<object>scalar_action) == "FOLD"
+            scalar_is_bet1 = (<object>scalar_action) == "BET 1"
+            scalar_is_raise1 = (<object>scalar_action) == "RAISE 1"
         except Exception:
-            scalar_is_check = 0
+            scalar_is_check = scalar_is_call = scalar_is_fold = scalar_is_bet1 = scalar_is_raise1 = 0
 
     for i in range(n):
         g = <object>PySequence_Fast_GET_ITEM(gseq, i)
@@ -61,28 +73,60 @@ def batch_append_actions(games, actions, players=None):
             a = <object>PySequence_Fast_GET_ITEM(acts, i)
             try:
                 item_is_check = a == "CHECK"
+                item_is_call = a == "CALL"
+                item_is_fold = a == "FOLD"
+                item_is_bet1 = a == "BET 1"
+                item_is_raise1 = a == "RAISE 1"
             except Exception:
-                item_is_check = 0
+                item_is_check = item_is_call = item_is_fold = item_is_bet1 = item_is_raise1 = 0
         else:
             a = scalar_action
             item_is_check = scalar_is_check
+            item_is_call = scalar_is_call
+            item_is_fold = scalar_is_fold
+            item_is_bet1 = scalar_is_bet1
+            item_is_raise1 = scalar_is_raise1
 
         if pseq is not None:
             p = <int>PyLong_AsLong(<object>PySequence_Fast_GET_ITEM(pseq, i))
             if item_is_check:
                 # call fast_check to avoid parsing overhead
                 g.fast_check(p)
+            elif item_is_call:
+                g.fast_call(p)
+            elif item_is_fold:
+                g.fast_fold(p)
+            elif item_is_bet1:
+                g.fast_bet1(p)
+            elif item_is_raise1:
+                g.fast_raise1(p)
             else:
                 g.append_action(a, p)
         else:
             if scalar_player is not None:
                 if item_is_check:
                     g.fast_check(scalar_player)
+                elif item_is_call:
+                    g.fast_call(scalar_player)
+                elif item_is_fold:
+                    g.fast_fold(scalar_player)
+                elif item_is_bet1:
+                    g.fast_bet1(scalar_player)
+                elif item_is_raise1:
+                    g.fast_raise1(scalar_player)
                 else:
                     g.append_action(a, scalar_player)
             else:
                 if item_is_check:
                     g.fast_check()
+                elif item_is_call:
+                    g.fast_call()
+                elif item_is_fold:
+                    g.fast_fold()
+                elif item_is_bet1:
+                    g.fast_bet1()
+                elif item_is_raise1:
+                    g.fast_raise1()
                 else:
                     g.append_action(a)
     return n

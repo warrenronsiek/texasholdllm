@@ -498,6 +498,31 @@ class Game:
         self.act_check(player)
         self._post_action_progress(player)
 
+    def fast_call(self, player: Optional[int] = None) -> None:
+        if player is None:
+            player = self.to_act
+        self.act_call(player)
+        self._post_action_progress(player)
+
+    def fast_fold(self, player: Optional[int] = None) -> None:
+        if player is None:
+            player = self.to_act
+        self.act_fold(player)
+        self._post_action_progress(player)
+
+    def fast_bet1(self, player: Optional[int] = None) -> None:
+        if player is None:
+            player = self.to_act
+        self.act_bet(player, 1)
+        self._post_action_progress(player)
+
+    def fast_raise1(self, player: Optional[int] = None) -> None:
+        if player is None:
+            player = self.to_act
+        target = max(self._current_bet, self._street_contrib[player]) + 1
+        self.act_raise_to(player, target)
+        self._post_action_progress(player)
+
     def _post_action_progress(self, last_actor: int) -> None:
         # If the hand already ended due to a fold-all-but-one
         if self.ended:
