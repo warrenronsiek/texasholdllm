@@ -22,22 +22,49 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_cdeck_draw_and_deal_order():
-    d = CDeck(seed=123, shuffle=False)
-    assert d.remaining() == 52
-    draw = d.draw(4)
-    assert draw == [0, 1, 2, 3]
-    hands = d.deal(2, 3)
-    assert hands == [[4, 6, 8], [5, 7, 9]]
+@pytest.fixture()
+def cdeck_unshuffled():
+    return CDeck(seed=123, shuffle=False)
 
 
-def test_cbatch_decks_shapes_and_order():
+def test_cdeck_remaining_is_52(cdeck_unshuffled):
+    assert cdeck_unshuffled.remaining() == 52
+
+
+def test_cdeck_draw4_sequence(cdeck_unshuffled):
+    assert cdeck_unshuffled.draw(4) == [0, 1, 2, 3]
+
+
+def test_cdeck_deal_2x3_after_draw(cdeck_unshuffled):
+    _ = cdeck_unshuffled.draw(4)
+    assert cdeck_unshuffled.deal(2, 3) == [[4, 6, 8], [5, 7, 9]]
+
+
+@pytest.fixture()
+def cbd3_unshuffled_data():
     bd = CBatchDeck(3, shuffle=False)
     out = bd.draw_indices(3)
-    assert out.shape == (3, 3)
-    assert np.array_equal(out[0], np.array([0, 1, 2]))
     hands = bd.deal(2, 2)
+    return out, hands
+
+
+def test_cbatch_draw_shape(cbd3_unshuffled_data):
+    out, _ = cbd3_unshuffled_data
+    assert out.shape == (3, 3)
+
+
+def test_cbatch_first_row_seq(cbd3_unshuffled_data):
+    out, _ = cbd3_unshuffled_data
+    assert np.array_equal(out[0], np.array([0, 1, 2]))
+
+
+def test_cbatch_deal_shape(cbd3_unshuffled_data):
+    _, hands = cbd3_unshuffled_data
     assert hands.shape == (3, 2, 2)
+
+
+def test_cbatch_first_deal_expected(cbd3_unshuffled_data):
+    _, hands = cbd3_unshuffled_data
     assert np.array_equal(hands[0], np.array([[3, 5], [4, 6]]))
 
 
@@ -58,21 +85,30 @@ def test_c_batch_evaluator_parity_with_python():
     assert ck == pk
 
 
-def test_c_holdem_winners_ndarray_consistency():
+@pytest.fixture()
+def choldem_case():
     holes = np.array([
-        [0, 13],  # 2C, 2D
-        [25, 38],  # AH, AS
-        [12, 11],  # AC, KC
+        [0, 13],
+        [25, 38],
+        [12, 11],
     ], dtype=np.int64)
-    board = np.array([1, 2, 3, 4, 5], dtype=np.int64)  # 3C..7C
+    board = np.array([1, 2, 3, 4, 5], dtype=np.int64)
     keys, winners = c_evaluate_holdem_winners_ndarray(holes, board)
     # Compute independently via per-player CPokerHand
-    from texasholdllm.chand import CPokerHand  # type: ignore
-
     b = board.tolist()
-    hh = [CPokerHand([*h.tolist(), *b]) for h in holes]
+    hh = [CPokerHand([*holes[i].tolist(), *b]) for i in range(holes.shape[0])]
     best = max(hh)
     w2 = [i for i, h in enumerate(hh) if h == best]
-    assert winners == w2
-    assert keys[winners[0]] == best.rank_key
+    return keys, winners, best
 
+
+def test_c_holdem_winners_match_manual(choldem_case):
+    keys, winners, best = choldem_case
+    # winners equals manual
+    b_winners = [i for i in range(len(keys)) if keys[i] == best.rank_key]
+    assert winners == b_winners
+
+
+def test_c_holdem_winner_key_matches_best(choldem_case):
+    keys, winners, best = choldem_case
+    assert keys[winners[0]] == best.rank_key

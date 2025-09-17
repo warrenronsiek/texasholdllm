@@ -11,8 +11,6 @@
 - Build Cython: `python setup.py build_ext --inplace`
 - Note: `enviornment.yml` references `-r requirements.txt` via pip; add that file if you need extra Python deps.
 
-## Features
-- 
 ## Coding Style & Naming Conventions
 - Whenever possible, functions/methods/classes should have cython bindings and be vectorized/batch compatible
 - Python: PEP 8 with 4-space indentation; prefer type hints in new code.
@@ -21,9 +19,11 @@
 
 ## Testing Guidelines
 - Framework: `pytest` for any library code added under `src/`.
+- Fixtures: try to avoid re-creating test setup boilerplate. Create fixtures and re-use them.
 - Conventions: place tests in `tests/`, name files `test_*.py`, functions `test_*`.
 - Run: `pytest -q` (optionally `pytest -q --maxfail=1`). Aim for meaningful unit tests around core logic; keep exploratory checks in notebooks.
 - Each test should be atomic. Only make multiple assertions per test if there is no alternative.
+- One clue you aren't writing atomic tests is if you have several assert statements in sequence. This means you can re-write everything up to the asserts as a fixture, and then have several atomic tests run a single assert against the fixture.
 
 ## Commit & Pull Request Guidelines
 - Commits: imperative, concise summaries (e.g., `Add dataset loader`), with a short body when needed. Existing history favors descriptive adds.

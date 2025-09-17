@@ -1,19 +1,29 @@
 import re
+import pytest
 
-from texasholdllm import Game, ActionType
+from texasholdllm import Game
 
 
 def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s)
 
 
-def test_game_serialization_preflop_and_flop_flow():
-    g = Game(num_players=3, starting_stacks=[100, 100, 100], seed=1, shuffle=False)
+@pytest.fixture()
+def game3_100_seed1():
+    return Game(num_players=3, starting_stacks=[100, 100, 100], seed=1, shuffle=False)
 
-    # P0 bets 10, P1 calls, P2 folds
+
+@pytest.fixture()
+def preflop_bet_call_fold(game3_100_seed1):
+    g = game3_100_seed1
     g.append_action("BET 10", player=0)
     g.append_action("CALL", player=1)
     g.append_action("FOLD", player=2)
+    return g
+
+
+def test_game_serialization_preflop_and_flop_flow(preflop_bet_call_fold):
+    g = preflop_bet_call_fold
     # Flop autoprog after round complete. P0 checks, P1 bets 20, P0 calls
     g.append_action("CHECK", player=0)
     g.append_action("BET 20", player=1)
@@ -39,17 +49,23 @@ def test_game_serialization_preflop_and_flop_flow():
     assert "TO_ACT:" not in s
 
 
-def test_serialize_mid_hand_to_act_marker():
+@pytest.fixture()
+def game2_50_seed2_midhand():
     g = Game(num_players=2, starting_stacks=[50, 50], seed=2, shuffle=False)
-    # P0 checks, P1 bets
-    g.act_check(0)
-    g.act_bet(1, 5)
+    g.append_action("CHECK", player=0)
+    g.append_action("BET 5", player=1)
+    return g
+
+
+def test_serialize_mid_hand_to_act_marker(game2_50_seed2_midhand):
+    g = game2_50_seed2_midhand
     mid = g.serialize(pov=0)
     assert "TO_ACT: P0" in mid or "TO_ACT: P1" in mid  # one will be next to act
     assert "RESULT:" not in mid
 
 
-def test_multi_hand_rotation_and_serialization_history():
+@pytest.fixture()
+def three_player_session_after_hand1():
     g = Game(
         num_players=3,
         starting_stacks=[100, 100, 100],
@@ -60,14 +76,17 @@ def test_multi_hand_rotation_and_serialization_history():
         big_blind=2,
         post_blinds=True,
     )
-    # Hand 1: simple flow to showdown
-    g.append_action("CALL")
-    g.append_action("CALL")
-    g.append_action("CHECK")
-    g.next_street(); g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
-    g.next_street(); g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
-    g.next_street(); g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
-    g.resolve_showdown()
+    g.append_action("CALL"); g.append_action("CALL"); g.append_action("CHECK")
+    # Flop/turn/river: all check; auto showdown
+    g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
+    g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
+    g.append_action("CHECK"); g.append_action("CHECK"); g.append_action("CHECK")
+    return g
+
+
+def test_multi_hand_rotation_and_serialization_history(three_player_session_after_hand1):
+    g = three_player_session_after_hand1
+    s1 = g.serialize(pov=0)
     s1 = g.serialize(pov=0)
     assert "HAND 1" in s1 and "SHOWDOWN:" in s1
     # Start hand 2
@@ -79,10 +98,13 @@ def test_multi_hand_rotation_and_serialization_history():
     # Each hand section should include CHIPS_START
     assert s2.count("CHIPS_START:") >= 2
 
+@pytest.fixture()
+def game2_100_seed3():
+    return Game(num_players=2, starting_stacks=[100, 100], seed=3, shuffle=False)
 
 
-def test_append_action_basic_bet_call_flow():
-    g = Game(num_players=2, starting_stacks=[100, 100], seed=3, shuffle=False)
+def test_append_action_basic_bet_call_flow(game2_100_seed3):
+    g = game2_100_seed3
 
     # P0 bets 10 via string; P1 calls via string
     g.append_action("BET 10")
@@ -101,8 +123,13 @@ def test_append_action_basic_bet_call_flow():
     assert g.pot == 70
 
 
-def test_append_action_raise_to_and_fold():
-    g = Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
+@pytest.fixture()
+def game3_50_seed4():
+    return Game(num_players=3, starting_stacks=[50, 50, 50], seed=4, shuffle=False)
+
+
+def test_append_action_raise_to_and_fold(game3_50_seed4):
+    g = game3_50_seed4
     g.append_action("BET 5")  # P0
     g.append_action("RAISE_TO 12")  # P1 makes it 12 total
     g.append_action("FOLD")  # P2
@@ -113,7 +140,8 @@ def test_append_action_raise_to_and_fold():
     assert g.to_act in (0, 1, 2)
 
 
-def test_serialize_shows_opponents_at_showdown_and_blinds():
+@pytest.fixture()
+def blinds_showdown_game():
     g = Game(
         num_players=3,
         starting_stacks=[50, 50, 50],
@@ -124,19 +152,18 @@ def test_serialize_shows_opponents_at_showdown_and_blinds():
         big_blind=2,
         post_blinds=True,
     )
-    # Simple preflop: next to act after BB calls to see flop, others check/call
-    # P0 to act (dealer=1 => sb=2, bb=0, to_act=1+3=1? After blinds to_act=(bb+1)%n -> 1)
-    # For deterministic simplicity: everyone calls to see showdown
+    # Everyone calls/checks through to showdown
     g.append_action("CALL", player=g.to_act)
     g.append_action("CALL", player=g.to_act)
     g.append_action("CHECK", player=g.to_act)
-    g.next_street()
-    g.append_action("CHECK", player=g.to_act)
-    g.append_action("CHECK", player=g.to_act)
-    g.append_action("CHECK", player=g.to_act)
-    g.next_street(); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act)
-    g.next_street(); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act)
-    g.resolve_showdown()
+    g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act)
+    g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act)
+    g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act); g.append_action("CHECK", player=g.to_act)
+    return g
+
+
+def test_serialize_shows_opponents_at_showdown_and_blinds(blinds_showdown_game):
+    g = blinds_showdown_game
     s = g.serialize(pov=0)
     assert "BTN: P1" in s and "SB: P2" in s and "BB: P0" in s
     assert "BLINDS: SB=1 BB=2" in s
