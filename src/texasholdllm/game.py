@@ -36,6 +36,25 @@ class GameAction:
     meta: str = ""  # e.g., 'SB' or 'BB' for blinds
 
 
+@dataclass
+class HandSnapshot:
+    hand_no: int
+    dealer: int
+    sb_idx: int
+    bb_idx: int
+    small_blind: int
+    big_blind: int
+    stacks_start: List[int]
+    stacks_end: List[int]
+    holes: List[List[int]]
+    board: List[int]
+    street: Street
+    actions: List[GameAction]
+    pot: int
+    ended: bool
+    winners: List[int]
+
+
 class Game:
     """
     Minimal Texas Hold'em game state with serialization from a player's POV.
@@ -65,48 +84,14 @@ class Game:
         self.stacks = [int(x) for x in starting_stacks]
         self.pot = 0
         self.deck = deck if deck is not None else BestDeck(seed=seed, shuffle=shuffle)
-        # Deal hole cards
-        self.holes: List[List[int]] = [self.deck.draw(2) for _ in range(self.n)]
-        self.board: List[int] = []
-        self.street: Street = Street.PREFLOP
-        self.actions: List[GameAction] = []
-        self.active: List[bool] = [True] * self.n
-        # Dealer/blinds
+        # Session fields and blinds config
         self.dealer = int(dealer) % self.n
         self.small_blind = int(small_blind)
         self.big_blind = int(big_blind)
-        self.sb_idx = (self.dealer + 1) % self.n
-        self.bb_idx = (self.dealer + 2) % self.n
-        self.to_act: int = (self.dealer + 3) % self.n  # first to act preflop
-        # Per-street contributions to handle CALL amounts in serialization
-        self._street_contrib = [0] * self.n
-        self._current_bet = 0
-        # Result fields
-        self.ended: bool = False
-        self.winners: List[int] = []
-
-        # Post blinds if configured
-        if post_blinds and self.big_blind > 0:
-            if self.small_blind > 0:
-                moved = min(self.small_blind, self.stacks[self.sb_idx])
-                self.stacks[self.sb_idx] -= moved
-                self.pot += moved
-                self._street_contrib[self.sb_idx] += moved
-                self.actions.append(
-                    GameAction(Street.PREFLOP, self.sb_idx, ActionType.BLIND, moved, meta="SB")
-                )
-            moved = min(self.big_blind, self.stacks[self.bb_idx])
-            self.stacks[self.bb_idx] -= moved
-            self.pot += moved
-            self._street_contrib[self.bb_idx] += moved
-            self._current_bet = max(self._current_bet, self._street_contrib[self.bb_idx])
-            self.actions.append(
-                GameAction(Street.PREFLOP, self.bb_idx, ActionType.BLIND, moved, meta="BB")
-            )
-            self.to_act = (self.bb_idx + 1) % self.n
-        else:
-            # No blinds configured: preserve legacy behavior (player 0 starts)
-            self.to_act = 0
+        self.hand_no = 0
+        self.hand_history: List[HandSnapshot] = []
+        # Start first hand
+        self._start_hand(post_blinds=post_blinds)
 
     # --- Turn order helpers ---
     def _next_active(self, idx: int) -> int:
@@ -121,12 +106,23 @@ class Game:
     def act_check(self, player: int) -> None:
         self._assert_active_player(player)
         self.actions.append(GameAction(self.street, player, ActionType.CHECK, 0))
+        # Mark as acted for this street
+        if hasattr(self, "_actors_needed"):
+            try:
+                self._actors_needed.discard(player)
+            except Exception:
+                pass
         self.to_act = self._next_active(player)
 
     def act_fold(self, player: int) -> None:
         self._assert_active_player(player)
         self.actions.append(GameAction(self.street, player, ActionType.FOLD, 0))
         self.active[player] = False
+        if hasattr(self, "_actors_needed"):
+            try:
+                self._actors_needed.discard(player)
+            except Exception:
+                pass
         self.to_act = self._next_active(player)
         # If only one remains, award pot immediately
         if sum(self.active) == 1:
@@ -148,6 +144,9 @@ class Game:
         if self._street_contrib[player] > self._current_bet:
             self._current_bet = self._street_contrib[player]
         self.actions.append(GameAction(self.street, player, ActionType.BET, moved))
+        # New aggression: everyone else must act
+        if hasattr(self, "_actors_needed"):
+            self._actors_needed = {i for i in range(self.n) if self.active[i] and i != player}
         self.to_act = self._next_active(player)
 
     def act_call(self, player: int) -> None:
@@ -158,6 +157,11 @@ class Game:
         self.pot += moved
         self._street_contrib[player] += moved
         self.actions.append(GameAction(self.street, player, ActionType.CALL, moved))
+        if hasattr(self, "_actors_needed"):
+            try:
+                self._actors_needed.discard(player)
+            except Exception:
+                pass
         self.to_act = self._next_active(player)
 
     def act_raise_to(self, player: int, total_this_street: int) -> None:
@@ -171,6 +175,8 @@ class Game:
         self._street_contrib[player] += moved
         self._current_bet = self._street_contrib[player]
         self.actions.append(GameAction(self.street, player, ActionType.RAISE, moved))
+        if hasattr(self, "_actors_needed"):
+            self._actors_needed = {i for i in range(self.n) if self.active[i] and i != player}
         self.to_act = self._next_active(player)
 
     # --- Streets ---
@@ -191,6 +197,8 @@ class Game:
         # Reset street bets
         self._street_contrib = [0 if self.active[i] else 0 for i in range(self.n)]
         self._current_bet = 0
+        # Reset actors-needed for the new street
+        self._actors_needed = {i for i in range(self.n) if self.active[i]}
 
     def resolve_showdown(self) -> Tuple[List[int], List[int]]:
         """Compute winners among active players, distribute pot equally.
@@ -224,70 +232,193 @@ class Game:
         self.street = Street.SHOWDOWN
         return winners, self.stacks
 
+    def next_hand(self, post_blinds: bool = True) -> None:
+        """Finish current hand into history (snapshot), rotate dealer, and start a new hand."""
+        if self.hand_no >= 1:
+            self._save_current_hand_snapshot()
+        self.dealer = (self.dealer + 1) % self.n
+        self._start_hand(post_blinds=post_blinds)
+
+    # --- Internal helpers for multi-hand ---
+    def _start_hand(self, post_blinds: bool) -> None:
+        # Reset per-hand state
+        self.hand_no += 1
+        self.pot = 0
+        self.board = []
+        self.street = Street.PREFLOP
+        self.actions = []
+        self.active = [True] * self.n
+        self.sb_idx = (self.dealer + 1) % self.n
+        self.bb_idx = (self.dealer + 2) % self.n
+        self._street_contrib = [0] * self.n
+        self._current_bet = 0
+        self.ended = False
+        self.winners = []
+        self._actors_needed = {i for i in range(self.n) if True}
+        # Snapshot stacks at start of hand
+        self._hand_start_stacks = list(self.stacks)
+        # Shuffle and deal
+        self.deck.shuffle()
+        self.holes = [self.deck.draw(2) for _ in range(self.n)]
+        # Post blinds and set first to act
+        if post_blinds and self.big_blind > 0:
+            if self.small_blind > 0:
+                moved = min(self.small_blind, self.stacks[self.sb_idx])
+                self.stacks[self.sb_idx] -= moved
+                self.pot += moved
+                self._street_contrib[self.sb_idx] += moved
+                self.actions.append(
+                    GameAction(Street.PREFLOP, self.sb_idx, ActionType.BLIND, moved, meta="SB")
+                )
+            moved = min(self.big_blind, self.stacks[self.bb_idx])
+            self.stacks[self.bb_idx] -= moved
+            self.pot += moved
+            self._street_contrib[self.bb_idx] += moved
+            self._current_bet = max(self._current_bet, self._street_contrib[self.bb_idx])
+            self.actions.append(
+                GameAction(Street.PREFLOP, self.bb_idx, ActionType.BLIND, moved, meta="BB")
+            )
+            self.to_act = (self.bb_idx + 1) % self.n
+        else:
+            self.to_act = 0
+
+    def _save_current_hand_snapshot(self) -> None:
+        snap = HandSnapshot(
+            hand_no=self.hand_no,
+            dealer=self.dealer,
+            sb_idx=self.sb_idx,
+            bb_idx=self.bb_idx,
+            small_blind=self.small_blind,
+            big_blind=self.big_blind,
+            stacks_start=list(self._hand_start_stacks),
+            stacks_end=list(self.stacks),
+            holes=[list(h) for h in self.holes],
+            board=list(self.board),
+            street=self.street,
+            actions=list(self.actions),
+            pot=self.pot,
+            ended=self.ended,
+            winners=list(self.winners),
+        )
+        self.hand_history.append(snap)
+
     # --- Serialization ---
     def serialize(self, pov: int) -> str:
         if not 0 <= pov < self.n:
             raise ValueError("pov out of range")
         parts: List[str] = []
-        # POV hole cards
-        pov_cards = " ".join(card_to_str(c) for c in self.holes[pov])
-        parts.append(f"HOLE: {pov_cards}")
-        # Button and blinds
-        parts.append(f"BTN: P{self.dealer} | SB: P{self.sb_idx} | BB: P{self.bb_idx}")
-        if self.small_blind or self.big_blind:
-            parts.append(f"BLINDS: SB={self.small_blind} BB={self.big_blind}")
 
-        # Board per street
-        if self.board:
-            if len(self.board) >= 3:
-                parts.append(
-                    "FLOP: " + " ".join(card_to_str(c) for c in self.board[:3])
-                )
-            if len(self.board) >= 4:
-                parts.append("TURN: " + card_to_str(self.board[3]))
-            if len(self.board) >= 5:
-                parts.append("RIVER: " + card_to_str(self.board[4]))
-        # Actions per street
-        for st in (Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER):
-            st_actions = [a for a in self.actions if a.street == st]
-            if not st_actions:
-                continue
-            label = {
-                Street.PREFLOP: "PREFLOP",
-                Street.FLOP: "FLOP-ACTIONS",
-                Street.TURN: "TURN-ACTIONS",
-                Street.RIVER: "RIVER-ACTIONS",
-            }[st]
-            tokens = []
-            for a in st_actions:
-                if a.action == ActionType.BLIND:
-                    bt = a.meta if a.meta else "BLIND"
-                    tokens.append(f"P{a.player}:{bt}{a.amount}")
-                elif a.action in (ActionType.BET, ActionType.RAISE, ActionType.CALL):
-                    tokens.append(f"P{a.player}:{a.action.value}{a.amount}")
-                else:
-                    tokens.append(f"P{a.player}:{a.action.value}")
-            parts.append(f"{label}: {' '.join(tokens)}")
-        # State markers
-        parts.append(f"POT: {self.pot}")
-        parts.append("STACKS: " + " ".join(str(s) for s in self.stacks))
-        if self.ended:
-            # Showdown: show active players' hole cards
-            active_show = [i for i in range(self.n) if self.active[i]]
-            if active_show:
+        def render_section(
+            hand_no: int,
+            dealer: int,
+            sb_idx: int,
+            bb_idx: int,
+            small_blind: int,
+            big_blind: int,
+            stacks_start: Sequence[int],
+            holes: Sequence[Sequence[int]],
+            board: Sequence[int],
+            actions: Sequence[GameAction],
+            ended: bool,
+            winners: Sequence[int],
+            is_current: bool,
+        ) -> List[str]:
+            pp: List[str] = []
+            pp.append(f"HAND {hand_no}")
+            pp.append(f"BTN: P{dealer} | SB: P{sb_idx} | BB: P{bb_idx}")
+            if small_blind or big_blind:
+                pp.append(f"BLINDS: SB={small_blind} BB={big_blind}")
+            # Chips at hand start and POV hole cards
+            chips_start = stacks_start[pov]
+            pov_cards = " ".join(card_to_str(c) for c in holes[pov])
+            pp.append(f"CHIPS_START: {chips_start} | HOLE: {pov_cards}")
+            # Board
+            if board:
+                if len(board) >= 3:
+                    pp.append("FLOP: " + " ".join(card_to_str(c) for c in board[:3]))
+                if len(board) >= 4:
+                    pp.append("TURN: " + card_to_str(board[3]))
+                if len(board) >= 5:
+                    pp.append("RIVER: " + card_to_str(board[4]))
+            # Actions
+            for st in (Street.PREFLOP, Street.FLOP, Street.TURN, Street.RIVER):
+                st_actions = [a for a in actions if a.street == st]
+                if not st_actions:
+                    continue
+                label = {
+                    Street.PREFLOP: "PREFLOP",
+                    Street.FLOP: "FLOP-ACTIONS",
+                    Street.TURN: "TURN-ACTIONS",
+                    Street.RIVER: "RIVER-ACTIONS",
+                }[st]
+                tokens = []
+                for a in st_actions:
+                    if a.action == ActionType.BLIND:
+                        bt = a.meta if a.meta else "BLIND"
+                        tokens.append(f"P{a.player}:{bt}{a.amount}")
+                    elif a.action in (ActionType.BET, ActionType.RAISE, ActionType.CALL):
+                        tokens.append(f"P{a.player}:{a.action.value}{a.amount}")
+                    else:
+                        tokens.append(f"P{a.player}:{a.action.value}")
+                pp.append(f"{label}: {' '.join(tokens)}")
+            # Markers
+            if is_current:
+                pp.append(f"POT: {self.pot}")
+                pp.append("STACKS: " + " ".join(str(s) for s in self.stacks))
+            if ended:
                 sd = []
-                for i in active_show:
-                    cards = " ".join(card_to_str(c) for c in self.holes[i])
+                for i in range(self.n):
+                    cards = " ".join(card_to_str(c) for c in holes[i])
                     sd.append(f"P{i}:{cards}")
-                parts.append("SHOWDOWN: " + " ".join(sd))
-            if pov in self.winners:
-                parts.append("RESULT: WIN")
-            elif not self.active[pov]:
-                parts.append("RESULT: FOLD")
+                if sd:
+                    pp.append("SHOWDOWN: " + " ".join(sd))
+                if pov in winners:
+                    pp.append("RESULT: WIN")
+                else:
+                    pp.append("RESULT: LOSE")
             else:
-                parts.append("RESULT: LOSE")
-        else:
-            parts.append(f"TO_ACT: P{self.to_act}")
+                if is_current:
+                    pp.append(f"TO_ACT: P{self.to_act}")
+            return pp
+
+        # Render previous hands
+        for snap in self.hand_history:
+            parts.extend(
+                render_section(
+                    snap.hand_no,
+                    snap.dealer,
+                    snap.sb_idx,
+                    snap.bb_idx,
+                    snap.small_blind,
+                    snap.big_blind,
+                    snap.stacks_start,
+                    snap.holes,
+                    snap.board,
+                    snap.actions,
+                    snap.ended,
+                    snap.winners,
+                    False,
+                )
+            )
+
+        # Render current hand
+        parts.extend(
+            render_section(
+                self.hand_no,
+                self.dealer,
+                self.sb_idx,
+                self.bb_idx,
+                self.small_blind,
+                self.big_blind,
+                self._hand_start_stacks,
+                self.holes,
+                self.board,
+                self.actions,
+                self.ended,
+                self.winners,
+                True,
+            )
+        )
         return " | ".join(parts)
 
     # --- Utilities ---
@@ -323,30 +454,46 @@ class Game:
         if len(tokens) >= 2 and tokens[1].isdigit():
             amt = int(tokens[1])
 
+        progressed = False
         if kind == "CHECK":
             self.act_check(player)
-            return
-        if kind == "FOLD":
+            progressed = True
+        elif kind == "FOLD":
             self.act_fold(player)
-            return
-        if kind == "CALL":
+            progressed = True
+        elif kind == "CALL":
             self.act_call(player)
-            return
-        if kind == "BET":
+            progressed = True
+        elif kind == "BET":
             if amt is None:
                 raise ValueError("BET requires an amount")
             self.act_bet(player, amt)
-            return
-        if kind == "RAISE_TO":
+            progressed = True
+        elif kind == "RAISE_TO":
             if amt is None:
                 raise ValueError("RAISE_TO requires an amount")
             self.act_raise_to(player, amt)
-            return
-        if kind == "RAISE":
+            progressed = True
+        elif kind == "RAISE":
             if amt is None:
                 raise ValueError("RAISE requires an amount")
             target = max(self._current_bet, self._street_contrib[player]) + amt
             self.act_raise_to(player, target)
-            return
+            progressed = True
+        else:
+            raise ValueError(f"Unrecognized action: {action!r}")
 
-        raise ValueError(f"Unrecognized action: {action!r}")
+        # Auto progress round-end and showdown
+        if progressed:
+            if self.ended:
+                return
+            need = getattr(self, "_actors_needed", None)
+            if isinstance(need, set) and len(need) == 0:
+                last_actor = player
+                if self.street == Street.RIVER:
+                    self.next_street()
+                    self.resolve_showdown()
+                else:
+                    self.next_street()
+                    self.to_act = self._next_active(last_actor)
+        return

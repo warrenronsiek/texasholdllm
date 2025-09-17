@@ -115,3 +115,14 @@ def batch_resolve_showdown(games):
         winners[i] = w
         stacks[i] = list(s)
     return winners, stacks
+
+
+def batch_next_hand(games):
+    gseq = PySequence_Fast(games, "games must be a sequence")
+    n = PySequence_Size(gseq)
+    cdef Py_ssize_t i
+    cdef object g
+    for i in range(n):
+        g = <object>PySequence_Fast_GET_ITEM(gseq, i)
+        g.next_hand()
+    return n

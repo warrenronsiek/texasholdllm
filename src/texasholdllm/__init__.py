@@ -21,6 +21,7 @@ try:
         batch_serialize,
         batch_next_street,
         batch_resolve_showdown,
+        batch_next_hand,
     )  # type: ignore
 except Exception:
     # Python fallbacks
@@ -62,6 +63,11 @@ except Exception:
             stacks.append(list(s))
         return winners, stacks
 
+    def batch_next_hand(games):  # type: ignore
+        for g in games:
+            g.next_hand()
+        return len(games)
+
 __all__ = [
     "PokerDeck",
     "BestDeck",
@@ -83,4 +89,5 @@ __all__ = [
     "batch_serialize",
     "batch_next_street",
     "batch_resolve_showdown",
+    "batch_next_hand",
 ]
